@@ -20,6 +20,7 @@ let items = [];
 let messages = [];
 let editingId = null;
 let pendingDeleteItem = null;
+let attachedItem = null; // { id, title }
 let realtimeChannel = null;
 let pollTimer = null;
 let toastTimer = null;
@@ -74,6 +75,15 @@ const noteRow = document.getElementById('note-row');
 
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
+const attachItemBtn = document.getElementById('attach-item-btn');
+const chatRefPreview = document.getElementById('chat-ref-preview');
+const chatRefTitle = document.getElementById('chat-ref-title');
+const chatRefClear = document.getElementById('chat-ref-clear');
+
+const pickerBackdrop = document.getElementById('picker-backdrop');
+const pickerCloseBtn = document.getElementById('picker-close-btn');
+const pickerEmpty = document.getElementById('picker-empty');
+const pickerList = document.getElementById('picker-list');
 
 const editBackdrop = document.getElementById('edit-backdrop');
 const editForm = document.getElementById('edit-form');
@@ -196,6 +206,91 @@ function setActiveTab(tab) {
 function scrollChatToBottom() {
   requestAnimationFrame(() => {
     chatScroll.scrollTop = chatScroll.scrollHeight;
+  });
+}
+
+function setAttachedItem(item) {
+  if (!item) {
+    attachedItem = null;
+    chatRefPreview.hidden = true;
+    chatRefTitle.textContent = '';
+    attachItemBtn.classList.remove('active');
+    return;
+  }
+  attachedItem = { id: item.id, title: item.title };
+  chatRefTitle.textContent = item.note ? `${item.title} · ${item.note}` : item.title;
+  chatRefPreview.hidden = false;
+  attachItemBtn.classList.add('active');
+}
+
+function openItemPicker() {
+  const sorted = [
+    ...items.filter((x) => !x.is_bought),
+    ...items.filter((x) => x.is_bought),
+  ];
+
+  pickerEmpty.hidden = sorted.length > 0;
+  pickerList.replaceChildren(
+    ...sorted.map((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `picker-item${item.is_bought ? ' is-bought' : ''}`;
+
+      const main = document.createElement('span');
+      main.className = 'picker-item-main';
+
+      const title = document.createElement('span');
+      title.className = 'picker-item-title';
+      title.textContent = item.title;
+      main.append(title);
+
+      if (item.note) {
+        const note = document.createElement('span');
+        note.className = 'picker-item-note';
+        note.textContent = item.note;
+        main.append(note);
+      }
+
+      btn.append(main);
+
+      if (item.is_bought) {
+        const tag = document.createElement('span');
+        tag.className = 'picker-item-tag';
+        tag.textContent = 'Куплено';
+        btn.append(tag);
+      }
+
+      btn.addEventListener('click', () => {
+        setAttachedItem(item);
+        closeItemPicker();
+        chatInput.focus();
+      });
+
+      return btn;
+    })
+  );
+
+  pickerBackdrop.hidden = false;
+}
+
+function closeItemPicker() {
+  pickerBackdrop.hidden = true;
+}
+
+function jumpToItem(itemId) {
+  const target = items.find((x) => x.id === itemId);
+  if (!target) {
+    showToast('Товар уже удалён из списка');
+    return;
+  }
+  setActiveTab('list');
+  requestAnimationFrame(() => {
+    const card = document.querySelector(`.item-card[data-id="${itemId}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('highlight');
+    void card.offsetWidth;
+    card.classList.add('highlight');
   });
 }
 
@@ -333,11 +428,16 @@ async function sendMessage(rawBody) {
   }
 
   haptic();
+  const ref = attachedItem ? { ...attachedItem } : null;
+  setAttachedItem(null);
+
   const tempId = -Date.now();
   const optimistic = {
     id: tempId,
     sender: userName,
     body,
+    item_id: ref ? ref.id : null,
+    item_title: ref ? ref.title : '',
     created_at: new Date().toISOString(),
   };
   messages.push(optimistic);
@@ -349,6 +449,8 @@ async function sendMessage(rawBody) {
       p_pin: currentPin,
       p_sender: userName,
       p_body: body,
+      p_item_id: ref ? ref.id : null,
+      p_item_title: ref ? ref.title : '',
     });
     if (error) throw error;
     const idx = messages.findIndex((m) => m.id === tempId);
@@ -580,6 +682,22 @@ function createItemElement(item) {
   const actions = document.createElement('div');
   actions.className = 'item-actions';
 
+  const chatBtn = document.createElement('button');
+  chatBtn.type = 'button';
+  chatBtn.className = 'item-action-btn';
+  chatBtn.setAttribute('aria-label', `Обсудить «${item.title}» в чате`);
+  chatBtn.title = 'Обсудить в чате';
+  chatBtn.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+    </svg>
+  `;
+  chatBtn.addEventListener('click', () => {
+    setAttachedItem(item);
+    setActiveTab('chat');
+    setTimeout(() => chatInput.focus(), 40);
+  });
+
   const editBtn = document.createElement('button');
   editBtn.type = 'button';
   editBtn.className = 'item-action-btn';
@@ -604,7 +722,7 @@ function createItemElement(item) {
   `;
   delBtn.addEventListener('click', () => openConfirmDelete(item));
 
-  actions.append(editBtn, delBtn);
+  actions.append(chatBtn, editBtn, delBtn);
   li.append(mainRow, actions);
   return li;
 }
@@ -651,6 +769,25 @@ function renderChat() {
 
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
+
+    if (msg.item_title || msg.item_id) {
+      const liveItem = msg.item_id ? items.find((x) => x.id === msg.item_id) : null;
+      const refBtn = document.createElement('button');
+      refBtn.type = 'button';
+      refBtn.className = 'msg-ref';
+      refBtn.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+          <path d="M3 6h18" />
+          <path d="M16 10a4 4 0 0 1-8 0" />
+        </svg>
+        <span class="msg-ref-text"></span>
+        ${liveItem?.is_bought ? '<span class="msg-ref-status">✓</span>' : ''}
+      `;
+      refBtn.querySelector('.msg-ref-text').textContent = liveItem ? liveItem.title : msg.item_title;
+      refBtn.addEventListener('click', () => jumpToItem(msg.item_id));
+      bubble.append(refBtn);
+    }
 
     const bodyEl = document.createElement('span');
     bodyEl.textContent = msg.body;
@@ -782,6 +919,13 @@ nameForm.addEventListener('submit', (e) => {
 });
 
 clearChatBtn.addEventListener('click', () => clearChat());
+
+attachItemBtn.addEventListener('click', openItemPicker);
+chatRefClear.addEventListener('click', () => setAttachedItem(null));
+pickerCloseBtn.addEventListener('click', closeItemPicker);
+pickerBackdrop.addEventListener('click', (e) => {
+  if (e.target === pickerBackdrop) closeItemPicker();
+});
 
 toggleNoteBtn.addEventListener('click', () => {
   const willShow = noteRow.hidden;

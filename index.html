@@ -16,7 +16,7 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=3" />
+    <link rel="stylesheet" href="./styles.css?v=4" />
   </head>
   <body>
     <!-- PIN Lock Screen -->
@@ -240,7 +240,32 @@
 
         <!-- Chat Composer -->
         <form id="chat-form" class="composer-form" autocomplete="off" hidden>
+          <div id="chat-ref-preview" class="chat-ref-preview" hidden>
+            <div class="chat-ref-info">
+              <span class="chat-ref-label">Товар из списка</span>
+              <strong id="chat-ref-title" class="chat-ref-title"></strong>
+            </div>
+            <button id="chat-ref-clear" class="icon-btn" type="button" aria-label="Открепить товар">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
           <div class="composer-inputs">
+            <button
+              id="attach-item-btn"
+              class="note-toggle-btn"
+              type="button"
+              aria-label="Упомянуть товар из списка"
+              title="Прикрепить товар из списка"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                <path d="M3 6h18" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
+              </svg>
+            </button>
             <input
               id="chat-input"
               class="composer-title"
@@ -303,9 +328,26 @@
       </div>
     </div>
 
+    <!-- Item Picker Modal for Chat -->
+    <div id="picker-backdrop" class="modal-backdrop" hidden>
+      <div class="modal-sheet picker-sheet" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+        <div class="modal-header">
+          <h2 id="picker-title" class="modal-title">Выбрать товар</h2>
+          <button id="picker-close-btn" class="icon-btn" type="button" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <p id="picker-empty" class="confirm-text" hidden>В списке покупок пока нет товаров</p>
+        <div id="picker-list" class="picker-list"></div>
+      </div>
+    </div>
+
     <!-- Toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script type="module" src="./app.js?v=3"></script>
+    <script type="module" src="./app.js?v=4"></script>
   </body>
 </html>
