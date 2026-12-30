@@ -3,6 +3,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 const SUPABASE_URL = 'https://ljfadkehwabkrkeufqtc.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_uk3pqJbQm4KQGy3uH4OLeQ_F33ya5Fl';
 const PIN_STORAGE_KEY = 'shop_list_pin_v1';
+const NAME_STORAGE_KEY = 'shop_list_name_v1';
+const LAST_SEEN_MSG_KEY = 'shop_list_last_seen_msg_v1';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -11,12 +13,17 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
 
 // State
 let currentPin = '';
+let activeTab = 'list'; // 'list' | 'chat'
+let userName = localStorage.getItem(NAME_STORAGE_KEY) || '';
+let lastSeenMsgId = Number(localStorage.getItem(LAST_SEEN_MSG_KEY) || '0');
 let items = [];
+let messages = [];
 let editingId = null;
 let realtimeChannel = null;
 let pollTimer = null;
 let toastTimer = null;
 let isFetching = false;
+let isFetchingChat = false;
 
 // DOM refs
 const pinScreen = document.getElementById('pin-screen');
@@ -26,12 +33,16 @@ const pinSubmit = document.getElementById('pin-submit');
 const pinError = document.getElementById('pin-error');
 
 const appShell = document.getElementById('app-shell');
+const tabListBtn = document.getElementById('tab-list');
+const tabChatBtn = document.getElementById('tab-chat');
 const remainingBadge = document.getElementById('remaining-badge');
+const chatUnreadBadge = document.getElementById('chat-unread-badge');
 const syncStatus = document.getElementById('sync-status');
 const syncLabel = syncStatus.querySelector('.sync-label');
 const refreshBtn = document.getElementById('refresh-btn');
 const lockBtn = document.getElementById('lock-btn');
 
+const listScroll = document.getElementById('list-scroll');
 const loadingState = document.getElementById('loading-state');
 const emptyState = document.getElementById('empty-state');
 const todoSection = document.getElementById('todo-section');
@@ -42,11 +53,26 @@ const boughtCount = document.getElementById('bought-count');
 const boughtList = document.getElementById('bought-list');
 const clearBoughtBtn = document.getElementById('clear-bought-btn');
 
+const chatView = document.getElementById('chat-view');
+const chatScroll = document.getElementById('chat-scroll');
+const chatEmpty = document.getElementById('chat-empty');
+const chatList = document.getElementById('chat-list');
+const changeNameBtn = document.getElementById('change-name-btn');
+const currentNameText = document.getElementById('current-name-text');
+const clearChatBtn = document.getElementById('clear-chat-btn');
+const nameSetup = document.getElementById('name-setup');
+const nameForm = document.getElementById('name-form');
+const nameInput = document.getElementById('name-input');
+const presetChips = document.querySelectorAll('.preset-chip');
+
 const addForm = document.getElementById('add-form');
 const itemTitleInput = document.getElementById('item-title');
 const itemNoteInput = document.getElementById('item-note');
 const toggleNoteBtn = document.getElementById('toggle-note-btn');
 const noteRow = document.getElementById('note-row');
+
+const chatForm = document.getElementById('chat-form');
+const chatInput = document.getElementById('chat-input');
 
 const editBackdrop = document.getElementById('edit-backdrop');
 const editForm = document.getElementById('edit-form');
@@ -64,13 +90,19 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.hidden = true;
-  }, 2400);
+  }, 2600);
 }
 
 function haptic() {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     navigator.vibrate(10);
   }
+}
+
+function formatTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
 
 async function sha256Hex(text) {
@@ -98,6 +130,67 @@ function showPinScreen(errorText = '') {
 function showAppScreen() {
   pinScreen.hidden = true;
   appShell.hidden = false;
+  syncNameUI();
+  setActiveTab(activeTab);
+}
+
+function syncNameUI() {
+  currentNameText.textContent = userName || 'Выбрать имя';
+  nameSetup.hidden = Boolean(userName);
+}
+
+function setUserName(name) {
+  const cleaned = name.trim().slice(0, 40);
+  if (!cleaned) return;
+  userName = cleaned;
+  localStorage.setItem(NAME_STORAGE_KEY, userName);
+  syncNameUI();
+  renderChat();
+}
+
+function markChatSeen() {
+  const maxId = messages.reduce((acc, m) => (m.id > acc ? m.id : acc), lastSeenMsgId);
+  if (maxId > lastSeenMsgId) {
+    lastSeenMsgId = maxId;
+    localStorage.setItem(LAST_SEEN_MSG_KEY, String(lastSeenMsgId));
+  }
+  updateUnreadBadge();
+}
+
+function updateUnreadBadge() {
+  if (activeTab === 'chat') {
+    chatUnreadBadge.hidden = true;
+    return;
+  }
+  const unreadCount = messages.filter((m) => m.id > lastSeenMsgId && m.sender !== userName).length;
+  chatUnreadBadge.textContent = String(unreadCount);
+  chatUnreadBadge.hidden = unreadCount === 0;
+}
+
+function setActiveTab(tab) {
+  activeTab = tab;
+  const isList = tab === 'list';
+
+  tabListBtn.classList.toggle('active', isList);
+  tabListBtn.setAttribute('aria-selected', String(isList));
+  tabChatBtn.classList.toggle('active', !isList);
+  tabChatBtn.setAttribute('aria-selected', String(!isList));
+
+  listScroll.hidden = !isList;
+  chatView.hidden = isList;
+  addForm.hidden = !isList;
+  chatForm.hidden = isList;
+
+  if (!isList) {
+    markChatSeen();
+    scrollChatToBottom();
+  }
+}
+
+function scrollChatToBottom() {
+  requestAnimationFrame(() => {
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  });
 }
 
 // Realtime broadcast sync between devices
@@ -111,6 +204,9 @@ async function startRealtime() {
     .on('broadcast', { event: 'sync' }, () => {
       loadItems({ silent: true });
     })
+    .on('broadcast', { event: 'chat' }, ({ payload }) => {
+      loadMessages({ silent: true, fromPeer: true, preview: payload });
+    })
     .subscribe((status) => {
       setSyncOnline(status === 'SUBSCRIBED');
     });
@@ -118,6 +214,7 @@ async function startRealtime() {
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       loadItems({ silent: true });
+      loadMessages({ silent: true });
     }
   }, 20000);
 }
@@ -133,12 +230,12 @@ function stopRealtime() {
   }
 }
 
-function notifyPeers() {
+function notifyPeers(event = 'sync', payload = {}) {
   if (realtimeChannel) {
     realtimeChannel.send({
       type: 'broadcast',
-      event: 'sync',
-      payload: { ts: Date.now() },
+      event,
+      payload: { ts: Date.now(), ...payload },
     });
   }
 }
@@ -181,9 +278,110 @@ async function loadItems({ silent = false } = {}) {
   }
 }
 
+async function loadMessages({ silent = false, fromPeer = false, preview = null } = {}) {
+  if (!currentPin || isFetchingChat) return;
+  isFetchingChat = true;
+
+  try {
+    const { data, error } = await supabase.rpc('shop_get_messages', {
+      p_pin: currentPin,
+      p_limit: 100,
+    });
+    if (error) throw error;
+
+    const prevMaxId = messages.reduce((acc, m) => (m.id > acc ? m.id : acc), 0);
+    messages = Array.isArray(data) ? data : [];
+    renderChat();
+
+    const newMaxId = messages.reduce((acc, m) => (m.id > acc ? m.id : acc), 0);
+    if (activeTab === 'chat') {
+      markChatSeen();
+      if (newMaxId > prevMaxId || fromPeer) {
+        scrollChatToBottom();
+      }
+    } else {
+      updateUnreadBadge();
+      if (fromPeer && preview?.body) {
+        haptic();
+        const shortBody = preview.body.length > 42 ? `${preview.body.slice(0, 42)}…` : preview.body;
+        showToast(`${preview.sender || 'Чат'}: ${shortBody}`);
+      }
+    }
+  } catch (err) {
+    console.error('loadMessages error:', err);
+    if (!silent) showToast('Не удалось загрузить чат');
+  } finally {
+    isFetchingChat = false;
+  }
+}
+
+async function sendMessage(rawBody) {
+  const body = rawBody.trim();
+  if (!body) return;
+
+  if (!userName) {
+    nameSetup.hidden = false;
+    nameInput.focus();
+    showToast('Сначала выберите имя для чата');
+    return;
+  }
+
+  haptic();
+  const tempId = -Date.now();
+  const optimistic = {
+    id: tempId,
+    sender: userName,
+    body,
+    created_at: new Date().toISOString(),
+  };
+  messages.push(optimistic);
+  renderChat();
+  scrollChatToBottom();
+
+  try {
+    const { data, error } = await supabase.rpc('shop_send_message', {
+      p_pin: currentPin,
+      p_sender: userName,
+      p_body: body,
+    });
+    if (error) throw error;
+    const idx = messages.findIndex((m) => m.id === tempId);
+    if (idx !== -1 && data) {
+      messages[idx] = data;
+    }
+    markChatSeen();
+    renderChat();
+    notifyPeers('chat', { sender: userName, body });
+  } catch (err) {
+    console.error('sendMessage error:', err);
+    messages = messages.filter((m) => m.id !== tempId);
+    renderChat();
+    showToast('Не удалось отправить сообщение');
+  }
+}
+
+async function clearChat() {
+  if (messages.length === 0) return;
+  const prev = [...messages];
+  messages = [];
+  renderChat();
+  haptic();
+
+  try {
+    const { error } = await supabase.rpc('shop_clear_messages', { p_pin: currentPin });
+    if (error) throw error;
+    notifyPeers('chat');
+    showToast('Чат очищен');
+  } catch (err) {
+    console.error('clearChat error:', err);
+    messages = prev;
+    renderChat();
+    showToast('Не удалось очистить чат');
+  }
+}
+
 async function addItems(rawTitle, rawNote) {
   const note = rawNote.trim();
-  // Support comma-separated quick entry like "молоко, хлеб, сыр"
   const parts = rawTitle
     .split(/[\n,]+/)
     .map((s) => s.trim())
@@ -193,7 +391,6 @@ async function addItems(rawTitle, rawNote) {
 
   haptic();
 
-  // Optimistic placeholders
   const tempIds = [];
   for (let i = parts.length - 1; i >= 0; i--) {
     const tempId = -Date.now() - i;
@@ -220,7 +417,7 @@ async function addItems(rawTitle, rawNote) {
       if (idx !== -1 && data) items[idx] = data;
     }
     render();
-    notifyPeers();
+    notifyPeers('sync');
   } catch (err) {
     console.error('addItems error:', err);
     showToast('Ошибка при добавлении');
@@ -235,7 +432,6 @@ async function toggleItem(id) {
   const nextBought = !item.is_bought;
   haptic();
 
-  // Optimistic update
   item.is_bought = nextBought;
   item.bought_at = nextBought ? new Date().toISOString() : null;
   render();
@@ -252,7 +448,7 @@ async function toggleItem(id) {
       if (idx !== -1) items[idx] = data;
       render();
     }
-    notifyPeers();
+    notifyPeers('sync');
   } catch (err) {
     console.error('toggleItem error:', err);
     item.is_bought = !nextBought;
@@ -273,7 +469,7 @@ async function deleteItem(id) {
       p_id: id,
     });
     if (error) throw error;
-    notifyPeers();
+    notifyPeers('sync');
   } catch (err) {
     console.error('deleteItem error:', err);
     items = prevItems;
@@ -304,7 +500,7 @@ async function updateItem(id, title, note) {
       if (idx !== -1) items[idx] = data;
       render();
     }
-    notifyPeers();
+    notifyPeers('sync');
   } catch (err) {
     console.error('updateItem error:', err);
     Object.assign(item, prev);
@@ -325,7 +521,7 @@ async function clearBought() {
   try {
     const { error } = await supabase.rpc('shop_clear_bought', { p_pin: currentPin });
     if (error) throw error;
-    notifyPeers();
+    notifyPeers('sync');
     showToast(`Очищено: ${boughtItems.length}`);
   } catch (err) {
     console.error('clearBought error:', err);
@@ -335,7 +531,7 @@ async function clearBought() {
   }
 }
 
-// Rendering
+// Rendering — Shopping List
 function createItemElement(item) {
   const li = document.createElement('li');
   li.className = `item-card${item.is_bought ? ' is-bought' : ''}`;
@@ -414,6 +610,44 @@ function render() {
   boughtList.replaceChildren(...bought.map(createItemElement));
 }
 
+// Rendering — Chat
+function renderChat() {
+  chatEmpty.hidden = messages.length > 0;
+  clearChatBtn.hidden = messages.length === 0;
+
+  const nodes = messages.map((msg, idx) => {
+    const isMine = Boolean(userName) && msg.sender === userName;
+    const prev = messages[idx - 1];
+    const showSender = !isMine && (!prev || prev.sender !== msg.sender);
+
+    const row = document.createElement('div');
+    row.className = `msg-row ${isMine ? 'mine' : 'theirs'}`;
+
+    if (showSender) {
+      const senderEl = document.createElement('span');
+      senderEl.className = 'msg-sender';
+      senderEl.textContent = msg.sender;
+      row.append(senderEl);
+    }
+
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble';
+
+    const bodyEl = document.createElement('span');
+    bodyEl.textContent = msg.body;
+
+    const timeEl = document.createElement('span');
+    timeEl.className = 'msg-time';
+    timeEl.textContent = formatTime(msg.created_at);
+
+    bubble.append(bodyEl, timeEl);
+    row.append(bubble);
+    return row;
+  });
+
+  chatList.replaceChildren(...nodes);
+}
+
 // Edit modal
 function openEditModal(item) {
   editingId = item.id;
@@ -429,6 +663,9 @@ function closeEditModal() {
 }
 
 // Event listeners
+tabListBtn.addEventListener('click', () => setActiveTab('list'));
+tabChatBtn.addEventListener('click', () => setActiveTab('chat'));
+
 pinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const pin = pinInput.value.trim();
@@ -450,7 +687,7 @@ pinForm.addEventListener('submit', async (e) => {
     currentPin = pin;
     localStorage.setItem(PIN_STORAGE_KEY, pin);
     showAppScreen();
-    await loadItems();
+    await Promise.all([loadItems(), loadMessages({ silent: true })]);
     await startRealtime();
   } catch (err) {
     console.error('verifyPin error:', err);
@@ -476,6 +713,46 @@ addForm.addEventListener('submit', async (e) => {
   await addItems(title, note);
 });
 
+chatForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = chatInput.value.trim();
+  if (!body) return;
+  if (!userName) {
+    nameSetup.hidden = false;
+    nameInput.focus();
+    showToast('Сначала выберите имя для чата');
+    return;
+  }
+  chatInput.value = '';
+  await sendMessage(body);
+});
+
+changeNameBtn.addEventListener('click', () => {
+  nameSetup.hidden = !nameSetup.hidden;
+  if (!nameSetup.hidden) {
+    nameInput.value = userName;
+    nameInput.focus();
+  }
+});
+
+presetChips.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setUserName(btn.dataset.preset || '');
+    chatInput.focus();
+  });
+});
+
+nameForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const val = nameInput.value.trim();
+  if (!val) return;
+  setUserName(val);
+  nameInput.value = '';
+  chatInput.focus();
+});
+
+clearChatBtn.addEventListener('click', () => clearChat());
+
 toggleNoteBtn.addEventListener('click', () => {
   const willShow = noteRow.hidden;
   noteRow.hidden = !willShow;
@@ -484,12 +761,16 @@ toggleNoteBtn.addEventListener('click', () => {
   if (willShow) itemNoteInput.focus();
 });
 
-refreshBtn.addEventListener('click', () => loadItems());
+refreshBtn.addEventListener('click', () => {
+  loadItems();
+  loadMessages({ silent: true });
+});
 
 lockBtn.addEventListener('click', () => {
   localStorage.removeItem(PIN_STORAGE_KEY);
   currentPin = '';
   items = [];
+  messages = [];
   showPinScreen();
 });
 
@@ -521,6 +802,7 @@ editDeleteBtn.addEventListener('click', async () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && currentPin) {
     loadItems({ silent: true });
+    loadMessages({ silent: true });
   }
 });
 
@@ -528,6 +810,7 @@ window.addEventListener('online', () => {
   if (currentPin) {
     setSyncOnline(true);
     loadItems({ silent: true });
+    loadMessages({ silent: true });
   }
 });
 
@@ -543,7 +826,7 @@ async function init() {
 
   currentPin = savedPin;
   showAppScreen();
-  await loadItems();
+  await Promise.all([loadItems(), loadMessages({ silent: true })]);
   if (currentPin) {
     await startRealtime();
   }
