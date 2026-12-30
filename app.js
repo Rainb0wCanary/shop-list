@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
 const SUPABASE_URL = 'https://ljfadkehwabkrkeufqtc.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_uk3pqJbQm4KQGy3uH4OLeQ_F33ya5Fl';
+const SHOP_API_URL = `${SUPABASE_URL}/functions/v1/shop-api`;
 const PIN_STORAGE_KEY = 'shop_list_pin_v1';
 const NAME_STORAGE_KEY = 'shop_list_name_v1';
 const LAST_SEEN_MSG_KEY = 'shop_list_last_seen_msg_v1';
@@ -374,10 +375,48 @@ function notifyPeers(event = 'sync', payload = {}) {
   }
 }
 
-// RPC wrappers
+// Edge Function API client
+function formatRetryWait(seconds) {
+  const sec = Math.max(1, Math.ceil(Number(seconds) || 0));
+  if (sec < 60) return `${sec} сек.`;
+  const mins = Math.ceil(sec / 60);
+  return `${mins} мин.`;
+}
+
+async function callShopApi(action, params = {}, pinOverride = null) {
+  const res = await fetch(SHOP_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_KEY,
+    },
+    body: JSON.stringify({
+      action,
+      pin: pinOverride ?? currentPin,
+      ...params,
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!res.ok) {
+    const err = new Error(payload?.error || `HTTP_${res.status}`);
+    err.status = res.status;
+    err.code = payload?.error || '';
+    err.retryAfterSec = Number(payload?.retryAfterSec || 0);
+    throw err;
+  }
+
+  return payload?.data;
+}
+
 async function verifyPin(pin) {
-  const { data, error } = await supabase.rpc('shop_verify_pin', { p_pin: pin });
-  if (error) throw error;
+  const data = await callShopApi('verify_pin', {}, pin);
   return Boolean(data);
 }
 
@@ -390,19 +429,23 @@ async function loadItems({ silent = false } = {}) {
   refreshBtn.classList.add('spinning');
 
   try {
-    const { data, error } = await supabase.rpc('shop_get_items', { p_pin: currentPin });
-    if (error) {
-      if (error.message?.includes('INVALID_PIN') || error.code === '28000') {
-        localStorage.removeItem(PIN_STORAGE_KEY);
-        currentPin = '';
-        showPinScreen('PIN-код изменился, введите заново');
-        return;
-      }
-      throw error;
-    }
+    const data = await callShopApi('get_items');
     items = Array.isArray(data) ? data : [];
     render();
   } catch (err) {
+    if (err?.code === 'INVALID_PIN' || err?.status === 401) {
+      localStorage.removeItem(PIN_STORAGE_KEY);
+      currentPin = '';
+      showPinScreen('PIN-код изменился, введите заново');
+      return;
+    }
+    if (err?.status === 429 && err?.code === 'PIN_RATE_LIMITED') {
+      const waitText = err.retryAfterSec
+        ? ` Подождите примерно ${formatRetryWait(err.retryAfterSec)}.`
+        : ' Попробуйте позже.';
+      showPinScreen(`Слишком много неверных попыток.${waitText}`);
+      return;
+    }
     console.error('loadItems error:', err);
     if (!silent) showToast('Не удалось загрузить список');
   } finally {
@@ -417,11 +460,7 @@ async function loadMessages({ silent = false, fromPeer = false, preview = null }
   isFetchingChat = true;
 
   try {
-    const { data, error } = await supabase.rpc('shop_get_messages', {
-      p_pin: currentPin,
-      p_limit: 100,
-    });
-    if (error) throw error;
+    const data = await callShopApi('get_messages', { limit: 100 });
 
     const prevMaxId = messages.reduce((acc, m) => (m.id > acc ? m.id : acc), 0);
     messages = Array.isArray(data) ? data : [];
@@ -483,15 +522,13 @@ async function sendMessage(rawBody) {
   scrollChatToBottom();
 
   try {
-    const { data, error } = await supabase.rpc('shop_send_message', {
-      p_pin: currentPin,
-      p_sender: userName,
-      p_body: body,
-      p_item_id: ref ? ref.id : null,
-      p_item_title: ref ? ref.title : '',
-      p_reply_to_id: reply ? reply.id : null,
+    const data = await callShopApi('send_message', {
+      sender: userName,
+      body,
+      item_id: ref ? ref.id : null,
+      item_title: ref ? ref.title : '',
+      reply_to_id: reply ? reply.id : null,
     });
-    if (error) throw error;
     const idx = messages.findIndex((m) => m.id === tempId);
     if (idx !== -1 && data) {
       messages[idx] = data;
@@ -515,8 +552,7 @@ async function clearChat() {
   haptic();
 
   try {
-    const { error } = await supabase.rpc('shop_clear_messages', { p_pin: currentPin });
-    if (error) throw error;
+    await callShopApi('clear_messages');
     notifyPeers('chat');
     showToast('Чат очищен');
   } catch (err) {
@@ -554,12 +590,10 @@ async function addItems(rawTitle, rawNote) {
 
   try {
     for (const entry of tempIds) {
-      const { data, error } = await supabase.rpc('shop_add_item', {
-        p_pin: currentPin,
-        p_title: entry.title,
-        p_note: entry.note,
+      const data = await callShopApi('add_item', {
+        title: entry.title,
+        note: entry.note,
       });
-      if (error) throw error;
       const idx = items.findIndex((x) => x.id === entry.tempId);
       if (idx !== -1 && data) items[idx] = data;
     }
@@ -584,12 +618,10 @@ async function toggleItem(id) {
   render();
 
   try {
-    const { data, error } = await supabase.rpc('shop_toggle_item', {
-      p_pin: currentPin,
-      p_id: id,
-      p_bought: nextBought,
+    const data = await callShopApi('toggle_item', {
+      id,
+      bought: nextBought,
     });
-    if (error) throw error;
     if (data) {
       const idx = items.findIndex((x) => x.id === id);
       if (idx !== -1) items[idx] = data;
@@ -611,11 +643,7 @@ async function deleteItem(id) {
   haptic();
 
   try {
-    const { error } = await supabase.rpc('shop_delete_item', {
-      p_pin: currentPin,
-      p_id: id,
-    });
-    if (error) throw error;
+    await callShopApi('delete_item', { id });
     notifyPeers('sync');
   } catch (err) {
     console.error('deleteItem error:', err);
@@ -635,13 +663,11 @@ async function updateItem(id, title, note) {
   render();
 
   try {
-    const { data, error } = await supabase.rpc('shop_update_item', {
-      p_pin: currentPin,
-      p_id: id,
-      p_title: title,
-      p_note: note,
+    const data = await callShopApi('update_item', {
+      id,
+      title,
+      note,
     });
-    if (error) throw error;
     if (data) {
       const idx = items.findIndex((x) => x.id === id);
       if (idx !== -1) items[idx] = data;
@@ -666,8 +692,7 @@ async function clearBought() {
   haptic();
 
   try {
-    const { error } = await supabase.rpc('shop_clear_bought', { p_pin: currentPin });
-    if (error) throw error;
+    await callShopApi('clear_bought');
     notifyPeers('sync');
     showToast(`Очищено: ${boughtItems.length}`);
   } catch (err) {
@@ -931,8 +956,26 @@ pinForm.addEventListener('submit', async (e) => {
     await Promise.all([loadItems(), loadMessages({ silent: true })]);
     await startRealtime();
   } catch (err) {
-    console.error('verifyPin error:', err);
-    pinError.textContent = 'Ошибка соединения, попробуйте ещё раз';
+    if (err?.code === 'INVALID_PIN' || err?.status === 401) {
+      pinError.textContent = 'Неверный PIN-код';
+      pinInput.classList.remove('shake');
+      void pinInput.offsetWidth;
+      pinInput.classList.add('shake');
+      pinInput.select();
+    } else if (err?.status === 429 && err?.code === 'PIN_RATE_LIMITED') {
+      const waitText = err.retryAfterSec
+        ? ` Подождите примерно ${formatRetryWait(err.retryAfterSec)}.`
+        : ' Попробуйте позже.';
+      pinError.textContent = `Слишком много неверных попыток.${waitText}`;
+      pinInput.classList.remove('shake');
+      void pinInput.offsetWidth;
+      pinInput.classList.add('shake');
+    } else if (err?.status === 429) {
+      pinError.textContent = 'Слишком много запросов, подождите немного';
+    } else {
+      console.error('verifyPin error:', err);
+      pinError.textContent = 'Ошибка соединения, попробуйте ещё раз';
+    }
   } finally {
     pinSubmit.disabled = false;
   }
