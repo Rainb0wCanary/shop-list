@@ -21,6 +21,7 @@ let messages = [];
 let editingId = null;
 let pendingDeleteItem = null;
 let attachedItem = null; // { id, title }
+let replyingTo = null; // { id, sender, body }
 let realtimeChannel = null;
 let pollTimer = null;
 let toastTimer = null;
@@ -76,6 +77,10 @@ const noteRow = document.getElementById('note-row');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
 const attachItemBtn = document.getElementById('attach-item-btn');
+const chatReplyPreview = document.getElementById('chat-reply-preview');
+const chatReplySender = document.getElementById('chat-reply-sender');
+const chatReplyBody = document.getElementById('chat-reply-body');
+const chatReplyClear = document.getElementById('chat-reply-clear');
 const chatRefPreview = document.getElementById('chat-ref-preview');
 const chatRefTitle = document.getElementById('chat-ref-title');
 const chatRefClear = document.getElementById('chat-ref-clear');
@@ -221,6 +226,34 @@ function setAttachedItem(item) {
   chatRefTitle.textContent = item.note ? `${item.title} · ${item.note}` : item.title;
   chatRefPreview.hidden = false;
   attachItemBtn.classList.add('active');
+}
+
+function setReplyingTo(msg) {
+  if (!msg) {
+    replyingTo = null;
+    chatReplyPreview.hidden = true;
+    chatReplySender.textContent = '';
+    chatReplyBody.textContent = '';
+    return;
+  }
+  replyingTo = { id: msg.id, sender: msg.sender, body: msg.body };
+  chatReplySender.textContent = `Ответ · ${msg.sender}`;
+  chatReplyBody.textContent = msg.body;
+  chatReplyPreview.hidden = false;
+  chatInput.focus();
+}
+
+function jumpToMessage(msgId) {
+  if (!msgId) return;
+  const row = document.querySelector(`.msg-row[data-msg-id="${msgId}"]`);
+  if (!row) {
+    showToast('Сообщение не найдено');
+    return;
+  }
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.classList.remove('highlight');
+  void row.offsetWidth;
+  row.classList.add('highlight');
 }
 
 function openItemPicker() {
@@ -429,7 +462,9 @@ async function sendMessage(rawBody) {
 
   haptic();
   const ref = attachedItem ? { ...attachedItem } : null;
+  const reply = replyingTo ? { ...replyingTo } : null;
   setAttachedItem(null);
+  setReplyingTo(null);
 
   const tempId = -Date.now();
   const optimistic = {
@@ -438,6 +473,9 @@ async function sendMessage(rawBody) {
     body,
     item_id: ref ? ref.id : null,
     item_title: ref ? ref.title : '',
+    reply_to_id: reply ? reply.id : null,
+    reply_to_sender: reply ? reply.sender : '',
+    reply_to_body: reply ? reply.body : '',
     created_at: new Date().toISOString(),
   };
   messages.push(optimistic);
@@ -451,6 +489,7 @@ async function sendMessage(rawBody) {
       p_body: body,
       p_item_id: ref ? ref.id : null,
       p_item_title: ref ? ref.title : '',
+      p_reply_to_id: reply ? reply.id : null,
     });
     if (error) throw error;
     const idx = messages.findIndex((m) => m.id === tempId);
@@ -759,6 +798,7 @@ function renderChat() {
 
     const row = document.createElement('div');
     row.className = `msg-row ${isMine ? 'mine' : 'theirs'}`;
+    row.dataset.msgId = String(msg.id);
 
     if (showSender) {
       const senderEl = document.createElement('span');
@@ -767,8 +807,25 @@ function renderChat() {
       row.append(senderEl);
     }
 
+    const wrap = document.createElement('div');
+    wrap.className = 'msg-wrap';
+
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
+
+    if (msg.reply_to_body || msg.reply_to_id) {
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'msg-reply';
+      replyBtn.innerHTML = `
+        <span class="msg-reply-sender"></span>
+        <span class="msg-reply-text"></span>
+      `;
+      replyBtn.querySelector('.msg-reply-sender').textContent = msg.reply_to_sender || 'Ответ';
+      replyBtn.querySelector('.msg-reply-text').textContent = msg.reply_to_body || 'Сообщение';
+      replyBtn.addEventListener('click', () => jumpToMessage(msg.reply_to_id));
+      bubble.append(replyBtn);
+    }
 
     if (msg.item_title || msg.item_id) {
       const liveItem = msg.item_id ? items.find((x) => x.id === msg.item_id) : null;
@@ -797,7 +854,24 @@ function renderChat() {
     timeEl.textContent = formatTime(msg.created_at);
 
     bubble.append(bodyEl, timeEl);
-    row.append(bubble);
+
+    const actionReplyBtn = document.createElement('button');
+    actionReplyBtn.type = 'button';
+    actionReplyBtn.className = 'msg-reply-btn';
+    actionReplyBtn.setAttribute('aria-label', `Ответить ${msg.sender}`);
+    actionReplyBtn.title = 'Ответить';
+    actionReplyBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 17 4 12 9 7" />
+        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+      </svg>
+    `;
+    actionReplyBtn.addEventListener('click', () => {
+      if (msg.id > 0) setReplyingTo(msg);
+    });
+
+    wrap.append(bubble, actionReplyBtn);
+    row.append(wrap);
     return row;
   });
 
@@ -922,6 +996,7 @@ clearChatBtn.addEventListener('click', () => clearChat());
 
 attachItemBtn.addEventListener('click', openItemPicker);
 chatRefClear.addEventListener('click', () => setAttachedItem(null));
+chatReplyClear.addEventListener('click', () => setReplyingTo(null));
 pickerCloseBtn.addEventListener('click', closeItemPicker);
 pickerBackdrop.addEventListener('click', (e) => {
   if (e.target === pickerBackdrop) closeItemPicker();

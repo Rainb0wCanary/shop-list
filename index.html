@@ -16,7 +16,7 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=5" />
+    <link rel="stylesheet" href="./styles.css?v=6" />
   </head>
   <body>
     <!-- PIN Lock Screen -->
@@ -240,6 +240,18 @@
 
         <!-- Chat Composer -->
         <form id="chat-form" class="composer-form" autocomplete="off" hidden>
+          <div id="chat-reply-preview" class="chat-ref-preview reply-preview" hidden>
+            <div class="chat-ref-info">
+              <span id="chat-reply-sender" class="chat-ref-label">Ответ</span>
+              <span id="chat-reply-body" class="chat-ref-title"></span>
+            </div>
+            <button id="chat-reply-clear" class="icon-btn" type="button" aria-label="Отменить ответ">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
           <div id="chat-ref-preview" class="chat-ref-preview" hidden>
             <div class="chat-ref-info">
               <span class="chat-ref-label">Товар из списка</span>
@@ -348,6 +360,6 @@
     <!-- Toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script type="module" src="./app.js?v=5"></script>
+    <script type="module" src="./app.js?v=6"></script>
   </body>
 </html>
