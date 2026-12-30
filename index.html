@@ -16,7 +16,7 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="stylesheet" href="./styles.css?v=2" />
+    <link rel="stylesheet" href="./styles.css?v=3" />
   </head>
   <body>
     <!-- PIN Lock Screen -->
@@ -291,9 +291,21 @@
       </div>
     </div>
 
+    <!-- Confirm Delete Modal -->
+    <div id="confirm-backdrop" class="modal-backdrop" hidden>
+      <div class="modal-sheet confirm-sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h2 id="confirm-title" class="modal-title">Удалить товар?</h2>
+        <p id="confirm-text" class="confirm-text"></p>
+        <div class="modal-actions">
+          <button id="confirm-cancel-btn" class="btn-secondary" type="button">Отмена</button>
+          <button id="confirm-ok-btn" class="btn-danger" type="button">Удалить</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script type="module" src="./app.js?v=2"></script>
+    <script type="module" src="./app.js?v=3"></script>
   </body>
 </html>

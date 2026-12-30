@@ -19,6 +19,7 @@ let lastSeenMsgId = Number(localStorage.getItem(LAST_SEEN_MSG_KEY) || '0');
 let items = [];
 let messages = [];
 let editingId = null;
+let pendingDeleteItem = null;
 let realtimeChannel = null;
 let pollTimer = null;
 let toastTimer = null;
@@ -80,6 +81,11 @@ const editTitleInput = document.getElementById('edit-title');
 const editNoteInput = document.getElementById('edit-note');
 const editCloseBtn = document.getElementById('edit-close-btn');
 const editDeleteBtn = document.getElementById('edit-delete-btn');
+
+const confirmBackdrop = document.getElementById('confirm-backdrop');
+const confirmText = document.getElementById('confirm-text');
+const confirmCancelBtn = document.getElementById('confirm-cancel-btn');
+const confirmOkBtn = document.getElementById('confirm-ok-btn');
 
 const toastEl = document.getElementById('toast');
 
@@ -537,26 +543,39 @@ function createItemElement(item) {
   li.className = `item-card${item.is_bought ? ' is-bought' : ''}`;
   li.dataset.id = String(item.id);
 
-  const mainBtn = document.createElement('button');
-  mainBtn.type = 'button';
-  mainBtn.className = 'item-main';
-  mainBtn.setAttribute('aria-pressed', String(item.is_bought));
-  mainBtn.innerHTML = `
+  const mainRow = document.createElement('div');
+  mainRow.className = 'item-main';
+
+  const checkBtn = document.createElement('button');
+  checkBtn.type = 'button';
+  checkBtn.className = 'check-btn';
+  checkBtn.setAttribute('aria-pressed', String(item.is_bought));
+  checkBtn.setAttribute('aria-label', `${item.is_bought ? 'Вернуть в список' : 'Отметить купленным'}: ${item.title}`);
+  checkBtn.innerHTML = `
     <span class="check-circle" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
         <path d="M20 6 9 17l-5-5" />
       </svg>
     </span>
-    <span class="item-text">
-      <span class="item-title"></span>
-      ${item.note ? '<span class="item-note"></span>' : ''}
-    </span>
   `;
-  mainBtn.querySelector('.item-title').textContent = item.title;
+  checkBtn.addEventListener('click', () => toggleItem(item.id));
+
+  const textWrap = document.createElement('div');
+  textWrap.className = 'item-text';
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'item-title';
+  titleEl.textContent = item.title;
+  textWrap.append(titleEl);
+
   if (item.note) {
-    mainBtn.querySelector('.item-note').textContent = item.note;
+    const noteEl = document.createElement('span');
+    noteEl.className = 'item-note';
+    noteEl.textContent = item.note;
+    textWrap.append(noteEl);
   }
-  mainBtn.addEventListener('click', () => toggleItem(item.id));
+
+  mainRow.append(checkBtn, textWrap);
 
   const actions = document.createElement('div');
   actions.className = 'item-actions';
@@ -583,10 +602,10 @@ function createItemElement(item) {
       <path d="m6 6 12 12" />
     </svg>
   `;
-  delBtn.addEventListener('click', () => deleteItem(item.id));
+  delBtn.addEventListener('click', () => openConfirmDelete(item));
 
   actions.append(editBtn, delBtn);
-  li.append(mainBtn, actions);
+  li.append(mainRow, actions);
   return li;
 }
 
@@ -660,6 +679,17 @@ function openEditModal(item) {
 function closeEditModal() {
   editingId = null;
   editBackdrop.hidden = true;
+}
+
+function openConfirmDelete(item) {
+  pendingDeleteItem = item;
+  confirmText.textContent = `Точно удалить «${item.title}» из списка?`;
+  confirmBackdrop.hidden = false;
+}
+
+function closeConfirmDelete() {
+  pendingDeleteItem = null;
+  confirmBackdrop.hidden = true;
 }
 
 // Event listeners
@@ -794,8 +824,19 @@ editForm.addEventListener('submit', async (e) => {
 
 editDeleteBtn.addEventListener('click', async () => {
   if (editingId === null) return;
-  const id = editingId;
+  const item = items.find((x) => x.id === editingId);
   closeEditModal();
+  if (item) openConfirmDelete(item);
+});
+
+confirmCancelBtn.addEventListener('click', closeConfirmDelete);
+confirmBackdrop.addEventListener('click', (e) => {
+  if (e.target === confirmBackdrop) closeConfirmDelete();
+});
+confirmOkBtn.addEventListener('click', async () => {
+  if (!pendingDeleteItem) return;
+  const id = pendingDeleteItem.id;
+  closeConfirmDelete();
   await deleteItem(id);
 });
 
